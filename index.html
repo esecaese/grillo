@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grillo · localizador de grillos</title>
+<style>
+  :root{
+    --bg:#0e1411; --card:#16201b; --line:#26352d; --fg:#e6f0ea; --mute:#8fa59a;
+    --acc:#7ee081; --warn:#ffb454; --bad:#ff6b6b;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+  main{max-width:980px;margin:0 auto;padding:16px}
+  h1{font-size:22px;margin:4px 0 2px} h1 small{color:var(--mute);font-weight:400;font-size:14px}
+  h2{font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute);margin:0 0 10px;font-weight:600}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-top:14px}
+  .row{display:flex;gap:14px;flex-wrap:wrap}
+  .col{flex:1 1 300px;min-width:0}
+  button{background:#22332a;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:9px 14px;font:inherit;cursor:pointer}
+  button:hover{border-color:var(--acc)}
+  button.primary{background:var(--acc);color:#0b1a0f;border-color:var(--acc);font-weight:700}
+  button.on{border-color:var(--acc);color:var(--acc)}
+  .chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+  .chips button{padding:6px 10px;font-size:13px}
+  label{display:block;font-size:13px;color:var(--mute);margin:10px 0 2px}
+  label b{color:var(--fg);font-weight:600;float:right}
+  input[type=range]{width:100%;accent-color:var(--acc)}
+  input[type=number]{width:80px;background:#0f1713;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:4px 6px}
+  canvas{display:block;width:100%;background:#0a100d;border-radius:8px}
+  .wf{position:relative;margin-top:8px}
+  .wf i{position:absolute;left:0;right:0;border-top:1px dashed rgba(126,224,129,.7);pointer-events:none}
+  .wf span{position:absolute;right:4px;font-size:11px;color:var(--acc);pointer-events:none}
+  .status{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+  .badge{padding:8px 16px;border-radius:999px;font-weight:700;background:#222;color:var(--mute);transition:.15s}
+  .badge.yes{background:var(--acc);color:#0b1a0f;box-shadow:0 0 22px rgba(126,224,129,.55)}
+  .kv{display:flex;gap:18px;flex-wrap:wrap;color:var(--mute);font-size:13px}
+  .kv b{color:var(--fg);font-variant-numeric:tabular-nums}
+  .meter{height:10px;background:#0a100d;border-radius:5px;overflow:hidden;margin-top:8px;position:relative}
+  .meter>div{height:100%;background:linear-gradient(90deg,#3b8f56,var(--acc),var(--warn));width:0}
+  .meter>u{position:absolute;top:0;bottom:0;width:2px;background:#fff8;left:0}
+  .note{color:var(--mute);font-size:13px}
+  .err{color:var(--bad)}
+  #radar{aspect-ratio:1;max-width:420px;margin:0 auto;background:transparent}
+  .dir{text-align:center;font-size:20px;font-weight:700;margin-top:6px}
+  .dir small{display:block;font-size:12px;color:var(--mute);font-weight:400}
+  .hide{display:none!important}
+  .inline{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
+  .inline label{margin:0}
+</style>
+</head>
+<body>
+<main>
+  <h1>🦗 Grillo <small>localizador acústico de grillos</small></h1>
+  <div class="note">Escucha con el micrófono, aísla la banda de frecuencias de los grillos e intenta estimar de dónde vienen.</div>
+
+  <div class="card" id="startCard">
+    <button class="primary" id="btnStart">Activar micrófono</button>
+    <button id="btnStop" class="hide">Detener</button>
+    <span id="msg" class="note"></span>
+    <div class="note" style="margin-top:8px">Necesita HTTPS o <code>localhost</code>. Todo se procesa en tu dispositivo; no se envía ni se graba audio.</div>
+  </div>
+
+  <div class="card">
+    <div class="status">
+      <div class="badge" id="badge">Sin señal</div>
+      <div class="kv">
+        <span>Banda: <b id="kvBand">–</b> dB</span>
+        <span>Ruido base: <b id="kvFloor">–</b> dB</span>
+        <span>Sobre base: <b id="kvExcess">–</b> dB</span>
+        <span>Frec. dominante: <b id="kvPeak">–</b> Hz</span>
+        <span>Tonalidad: <b id="kvTone">–</b> dB</span>
+      </div>
+    </div>
+    <div class="meter"><div id="meterBar"></div><u id="meterThr"></u></div>
+  </div>
+
+  <div class="row">
+    <div class="col">
+      <div class="card">
+        <h2>Fuente de sonido (filtro)</h2>
+        <div class="chips" id="chips"></div>
+        <label>Corte bajo <b id="loV"></b></label>
+        <input type="range" id="lo" min="100" max="16000" step="50">
+        <label>Corte alto <b id="hiV"></b></label>
+        <input type="range" id="hi" min="200" max="20000" step="50">
+        <label>Pendiente del filtro <b id="slopeV"></b></label>
+        <input type="range" id="slope" min="1" max="4" step="1" value="2">
+        <label>Ganancia de entrada <b id="gainV"></b></label>
+        <input type="range" id="gain" min="1" max="30" step="0.5" value="4">
+        <label>Umbral de detección (dB sobre ruido) <b id="thrV"></b></label>
+        <input type="range" id="thr" min="2" max="30" step="1" value="8">
+        <div class="inline">
+          <button id="btnListen">🎧 Escuchar filtrado</button>
+          <span class="note">Usa auriculares (si no, hay acople).</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="col">
+      <div class="card">
+        <h2>Dirección</h2>
+        <div class="note" id="modeNote">Activa el micrófono para empezar.</div>
+        <canvas id="radar" width="420" height="420"></canvas>
+        <div class="dir" id="dirOut">–<small id="dirSub"></small></div>
+        <div class="inline">
+          <button id="btnReset">Reiniciar barrido</button>
+          <span id="manualBox" class="hide"><label>Rumbo manual <b id="manV">0°</b></label>
+            <input type="range" id="man" min="0" max="359" value="0"></span>
+          <span id="spacingBox" class="hide"><label>Separación micrófonos (cm)</label>
+            <input type="number" id="spacing" value="14" min="2" max="60"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Espectro</h2>
+    <canvas id="spec" width="900" height="200"></canvas>
+    <div class="inline">
+      <span class="note">Espectrograma de:</span>
+      <button id="btnWfRaw" class="on">Original</button>
+      <button id="btnWfFilt">Filtrado</button>
+      <span class="note">Rango:</span>
+      <button id="btnRng" >0–12 kHz</button>
+    </div>
+    <div class="wf"><canvas id="wf" width="900" height="220"></canvas><i id="wfLo"></i><i id="wfHi"></i></div>
+  </div>
+
+  <div class="card note">
+    <b>Cómo localizar:</b><br>
+    · <b>Micrófono estéreo</b> (algunos móviles con auriculares/USB): se calcula el ángulo por diferencia de tiempo y nivel entre canales.<br>
+    · <b>Micrófono mono</b> (lo habitual): haz un <b>barrido</b>; gira despacio sobre ti mismo con el móvil en horizontal. La app asocia nivel de sonido y brújula, y el sector más fuerte indica la dirección. Si no hay brújula, usa el rumbo manual.<br>
+    · Funciona mejor de noche, en silencio, con el filtro ajustado a la frecuencia del grillo (suelen ser ~3–6 kHz).
+  </div>
+</main>
+
+<script>
+'use strict';
+/* ====== Perfiles de fuentes (añade aquí otras fuentes de ruido) ====== */
+const SOURCES = [
+  { name:'Grillo común',      lo:3500, hi:6500 },
+  { name:'Grillo arborícola', lo:2000, hi:3800 },
+  { name:'Insectos agudos',   lo:5500, hi:12000 },
+  { name:'Banda ancha 2–10k', lo:2000, hi:10000 },
+  { name:'Sin filtro',        lo:100,  hi:20000 },
+];
+const NSEC = 36;               // sectores de 10°
+const $ = id => document.getElementById(id);
+
+const S = {
+  ctx:null, stream:null, nodes:{}, running:false, stereo:false, stereoVotes:0, frames:0,
+  lo:3500, hi:6500, slope:2, thr:8,
+  floor:null, lastDetect:0, detected:false,
+  sectors:new Array(NSEC).fill(null), heading:null, lastOri:0, manual:0,
+  angle:null, wfSrc:'raw', maxF:12000, listen:false, lastT:0,
+  buf:{}, fL:null, fR:null, fRaw:null,
+};
+
+/* ====== UI de filtros ====== */
+const chips = $('chips');
+SOURCES.forEach((s,i)=>{
+  const b=document.createElement('button'); b.textContent=s.name;
+  b.onclick=()=>{ setBand(s.lo,s.hi); [...chips.children].forEach(c=>c.classList.remove('on')); b.classList.add('on'); };
+  chips.appendChild(b); if(i===0) b.classList.add('on');
+});
+function setBand(lo,hi){ S.lo=lo; S.hi=hi; $('lo').value=lo; $('hi').value=hi; applyFilters(); }
+['lo','hi'].forEach(id=>$(id).addEventListener('input',()=>{
+  let lo=+$('lo').value, hi=+$('hi').value;
+  if(id==='lo' && lo>=hi-100){ hi=lo+100; $('hi').value=hi; }
+  if(id==='hi' && hi<=lo+100){ lo=hi-100; $('lo').value=lo; }
+  S.lo=lo; S.hi=hi; [...chips.children].forEach(c=>c.classList.remove('on')); applyFilters();
+}));
+$('slope').oninput=()=>{ S.slope=+$('slope').value; applyFilters(); };
+$('gain').oninput=()=>{ if(S.nodes.gain) S.nodes.gain.gain.value=+$('gain').value; applyFilters(); };
+$('thr').oninput=()=>{ S.thr=+$('thr').value; applyFilters(); };
+$('man').oninput=()=>{ S.manual=+$('man').value; $('manV').textContent=S.manual+'°'; };
+$('btnReset').onclick=()=>{ S.sectors.fill(null); S.angle=null; };
+$('btnWfRaw').onclick=()=>{ S.wfSrc='raw'; $('btnWfRaw').classList.add('on'); $('btnWfFilt').classList.remove('on'); clearWf(); };
+$('btnWfFilt').onclick=()=>{ S.wfSrc='filt'; $('btnWfFilt').classList.add('on'); $('btnWfRaw').classList.remove('on'); clearWf(); };
+$('btnRng').onclick=()=>{ S.maxF = S.maxF===12000?22050:(S.maxF===22050?6000:12000); $('btnRng').textContent='0–'+(S.maxF/1000).toFixed(S.maxF%1000?1:0)+' kHz'; clearWf(); };
+$('btnListen').onclick=()=>{ S.listen=!S.listen; $('btnListen').classList.toggle('on',S.listen); if(S.nodes.mon) S.nodes.mon.gain.value=S.listen?1:0; };
+
+function applyFilters(){
+  $('loV').textContent=S.lo+' Hz'; $('hiV').textContent=S.hi+' Hz';
+  $('slopeV').textContent=(S.slope*12)+' dB/oct'; $('gainV').textContent='×'+(+$('gain').value);
+  $('thrV').textContent=S.thr+' dB';
+  const f=S.nodes.filters; if(!f) return;
+  const geoQ=0.7071;
+  for(const chain of f){
+    chain.forEach((n,i)=>{
+      const hp=i<4; n.frequency.value = hp? S.lo : S.hi;
+      n.Q.value=geoQ; n.__on = (i%4)<S.slope;
+    });
+  }
+  rewire();
+}
+/* cada canal: 4 HP + 4 LP en serie; sólo se encadenan "slope" de cada uno */
+function rewire(){
+  const N=S.nodes; if(!N.filters) return;
+  try{N.split.disconnect();}catch(e){}
+  N.filters.forEach((chain,ch)=>{
+    chain.forEach(n=>{ try{n.disconnect();}catch(e){} });
+    const hps=chain.slice(0,4).filter((n,i)=>i<S.slope), lps=chain.slice(4).filter((n,i)=>i<S.slope);
+    const seq=[...hps,...lps]; let prev=N.split;
+    seq.forEach((n,i)=>{ if(i===0) prev.connect(n,ch); else prev.connect(n); prev=n; });
+    const ana = ch===0?N.anaL:N.anaR;
+    if(seq.length===0) N.split.connect(ana,ch); else prev.connect(ana);
+  });
+  try{ N.anaL.disconnect(N.mon);}catch(e){}
+  N.anaL.connect(N.mon);
+}
+applyFilters();
+
+/* ====== Audio ====== */
+$('btnStart').onclick=start;
+$('btnStop').onclick=stop;
+
+async function start(){
+  $('msg').textContent=''; $('msg').className='note';
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
+    return fail('Este navegador/contexto no permite usar el micrófono (¿falta HTTPS?).');
+  }
+  // La brújula en iOS necesita permiso pedido desde un gesto del usuario
+  try{ if(window.DeviceOrientationEvent && DeviceOrientationEvent.requestPermission) await DeviceOrientationEvent.requestPermission(); }catch(e){}
+  try{
+    S.stream=await navigator.mediaDevices.getUserMedia({audio:{
+      echoCancellation:false, noiseSuppression:false, autoGainControl:false,
+      channelCount:{ideal:2}, sampleRate:{ideal:48000} }});
+  }catch(e){ return fail('No se pudo acceder al micrófono: '+(e.message||e.name)); }
+
+  const ctx=S.ctx=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});
+  await ctx.resume();
+  const chs=S.stream.getAudioTracks()[0].getSettings().channelCount||1;
+  const N=S.nodes={};
+  N.src=ctx.createMediaStreamSource(S.stream);
+  N.gain=ctx.createGain(); N.gain.gain.value=+$('gain').value;
+  N.src.connect(N.gain);
+  N.raw=mkAna(ctx); N.gain.connect(N.raw);        // espectro original (mezcla)
+  N.split=ctx.createChannelSplitter(2); N.gain.connect(N.split);
+  N.anaL=mkAna(ctx); N.anaR=mkAna(ctx);
+  N.filters=[0,1].map(()=>[...Array(4).fill('highpass'),...Array(4).fill('lowpass')].map(t=>{ const f=ctx.createBiquadFilter(); f.type=t; return f; }));
+  N.mon=ctx.createGain(); N.mon.gain.value=S.listen?1:0; N.mon.connect(ctx.destination);
+  rewire(); applyFilters();
+
+  const n=N.raw.frequencyBinCount;
+  S.fRaw=new Float32Array(n); S.fL=new Float32Array(n); S.fR=new Float32Array(n);
+  S.buf.L=new Float32Array(N.anaL.fftSize); S.buf.R=new Float32Array(N.anaR.fftSize);
+  S.stereoVotes=0; S.stereo=false; S.declaredCh=chs; S.floor=null; S.frames=0;
+  S.running=true; $('btnStart').classList.add('hide'); $('btnStop').classList.remove('hide');
+  $('msg').textContent='Escuchando a '+ctx.sampleRate+' Hz · '+chs+' canal(es)';
+  addEventListener('deviceorientationabsolute',onOri,true);
+  addEventListener('deviceorientation',onOri,true);
+  updateModeUI(); clearWf(); S.lastT=performance.now();
+  requestAnimationFrame(loop);
+}
+function mkAna(ctx){ const a=ctx.createAnalyser(); a.fftSize=4096; a.smoothingTimeConstant=0.4; return a; }
+function fail(m){ $('msg').textContent=m; $('msg').className='err'; }
+function stop(){
+  S.running=false;
+  if(S.stream) S.stream.getTracks().forEach(t=>t.stop());
+  if(S.ctx) S.ctx.close();
+  S.nodes={}; removeEventListener('deviceorientationabsolute',onOri,true); removeEventListener('deviceorientation',onOri,true);
+  $('btnStart').classList.remove('hide'); $('btnStop').classList.add('hide'); $('msg').textContent='Detenido.';
+  setBadge(false);
+}
+function onOri(e){
+  let h=null;
+  if(typeof e.webkitCompassHeading==='number') h=e.webkitCompassHeading;
+  else if((e.absolute||e.type==='deviceorientationabsolute') && e.alpha!=null) h=(360-e.alpha)%360;
+  if(h!=null){ S.heading=h; S.lastOri=performance.now(); }
+}
+const curHeading=()=> (performance.now()-S.lastOri<1500 && S.heading!=null) ? S.heading : null;
+
+function updateModeUI(){
+  $('spacingBox').classList.toggle('hide',!S.stereo);
+  $('modeNote').textContent = S.stereo
+    ? 'Modo estéreo: ángulo por diferencia de tiempo/nivel entre micrófonos (+ barrido con brújula si hay).'
+    : 'Modo mono: haz un barrido girando despacio sobre ti mismo; el sector más fuerte marca la dirección.';
+}
+
+/* ====== Bucle principal ====== */
+function loop(t){
+  if(!S.running) return;
+  const N=S.nodes, dt=Math.min(0.1,(t-S.lastT)/1000); S.lastT=t; S.frames++;
+  N.raw.getFloatFrequencyData(S.fRaw);
+  N.anaL.getFloatFrequencyData(S.fL);
+  N.anaL.getFloatTimeDomainData(S.buf.L);
+  N.anaR.getFloatTimeDomainData(S.buf.R);
+  const L=S.buf.L, R=S.buf.R, n=L.length;
+
+  // nivel en banda (canal L filtrado; en mono es el único) y detección de estéreo real
+  let eL=0,eR=0,eD=0;
+  for(let i=0;i<n;i++){ eL+=L[i]*L[i]; eR+=R[i]*R[i]; }
+  const rmsL=Math.sqrt(eL/n), rmsR=Math.sqrt(eR/n);
+  const dbL=db(rmsL), dbR=db(rmsR);
+  const lvl = S.stereo ? 10*Math.log10(Math.max((eL+eR)/(2*n),1e-16)) : dbL;
+  if(S.declaredCh>=2 && !S.stereo && S.frames>30){
+    // ¿los canales difieren? (con mono duplicado L≈R)
+    let ed=0; for(let i=0;i<n;i++){ const d=L[i]-R[i]; ed+=d*d; }
+    if(eL+eR>1e-10){ if(ed/(eL+eR)>0.02) S.stereoVotes++; else S.stereoVotes=Math.max(0,S.stereoVotes-1); }
+    if(S.stereoVotes>40){ S.stereo=true; updateModeUI(); }
+  }
+
+  // ruido base adaptativo: sube lento, baja rápido
+  if(S.floor===null||S.frames<4) S.floor=Math.max(lvl,-100);
+  else S.floor += (lvl<S.floor ? 0.2 : (S.frames<180?0.05:0.0015))*(lvl-S.floor);
+  const excess=lvl-S.floor;
+
+  // pico y tonalidad dentro de la banda
+  const sr=S.ctx.sampleRate, bin=sr/N.anaL.fftSize;
+  const b0=Math.max(1,Math.floor(S.lo/bin)), b1=Math.min(S.fL.length-1,Math.ceil(S.hi/bin));
+  let pk=-Infinity, pkI=b0, vals=[];
+  for(let i=b0;i<=b1;i++){ const v=S.fL[i]; vals.push(v); if(v>pk){pk=v;pkI=i;} }
+  vals.sort((a,b)=>a-b);
+  const med=vals.length?vals[vals.length>>1]:-120;
+  const tone=pk-med, peakHz=pkI*bin;
+
+  const raw = excess>S.thr && tone>6 && lvl>-85;
+  if(raw) S.lastDetect=t;
+  const det = t-S.lastDetect<500;
+  setBadge(det);
+
+  $('kvBand').textContent=lvl.toFixed(0); $('kvFloor').textContent=S.floor.toFixed(0);
+  $('kvExcess').textContent=excess.toFixed(0); $('kvTone').textContent=tone.toFixed(0);
+  $('kvPeak').textContent=det?peakHz.toFixed(0):'–';
+  const mp=x=>Math.max(0,Math.min(100,(x+90)/70*100));
+  $('meterBar').style.width=mp(lvl)+'%'; $('meterThr').style.left=mp(S.floor+S.thr)+'%';
+
+  // ----- dirección -----
+  const h=curHeading() ?? (S.stereo?null:S.manual);
+  if(S.stereo){
+    if(det) estimateAngle(L,R,sr,Math.sqrt(eL*eR),dbL-dbR);
+    else if(S.angle!==null) S.angle.age+=dt;
+  }
+  let bearing=null;
+  if(S.stereo){ if(S.angle && S.angle.age<1.5) bearing=norm((h??0)+S.angle.deg); }
+  else bearing=h;
+  // retención de picos con decaimiento lento
+  for(let i=0;i<NSEC;i++) if(S.sectors[i]!==null) S.sectors[i]-=1.5*dt;
+  if(bearing!==null && lvl>-95){
+    const i=Math.floor(bearing/360*NSEC)%NSEC;
+    const v=S.sectors[i]; S.sectors[i]= v===null?lvl:Math.max(v,lvl);
+  }
+  $('manualBox').classList.toggle('hide', S.stereo || curHeading()!==null);
+  drawRadar(h);
+  drawSpec(sr,peakHz,det);
+  drawWf(sr);
+  requestAnimationFrame(loop);
+}
+const db=x=>20*Math.log10(Math.max(x,1e-8));
+const norm=a=>((a%360)+360)%360;
+function setBadge(on){ const b=$('badge'); b.classList.toggle('yes',on); b.textContent=on?'🦗 Grillo detectado':'Sin señal de grillo'; }
+
+/* ====== Ángulo estéreo: correlación cruzada (ITD) ====== */
+function estimateAngle(L,R,sr,norm0,ildDb){
+  const d=Math.max(2,+$('spacing').value||14)/100, c=343;
+  const maxLag=Math.ceil(d/c*sr)+2, n=L.length;
+  let best=-Infinity, bk=0; const cc=[];
+  for(let k=-maxLag;k<=maxLag;k++){
+    let s=0; const a=Math.max(0,-k), b=Math.min(n,n-k);
+    for(let i=a;i<b;i++) s+=L[i+k]*R[i];
+    cc.push(s); if(s>best){best=s;bk=k;}
+  }
+  const conf=best/(norm0+1e-12);
+  if(conf<0.25) return;
+  // interpolación parabólica
+  const j=bk+maxLag; let kk=bk;
+  if(j>0&&j<cc.length-1){ const y0=cc[j-1],y1=cc[j],y2=cc[j+1], den=(y0-2*y1+y2); if(den) kk=bk+0.5*(y0-y2)/den; }
+  const sin=Math.max(-1,Math.min(1,kk/sr*c/d));
+  const deg=Math.asin(sin)*180/Math.PI;   // + = derecha del dispositivo
+  if(S.angle===null||S.angle.age>1.5) S.angle={deg,age:0,conf,ild:ildDb};
+  else { S.angle.deg+=0.25*(deg-S.angle.deg); S.angle.age=0; S.angle.conf=conf; S.angle.ild=ildDb; }
+}
+
+/* ====== Dibujo ====== */
+function fit(cv){
+  const r=cv.getBoundingClientRect(), dpr=Math.min(2,devicePixelRatio||1);
+  const w=Math.round(r.width*dpr), h=Math.round(r.height*dpr);
+  if(cv.width!==w||cv.height!==h){ cv.width=w; cv.height=h; return true; } return false;
+}
+function drawSpec(sr,peakHz,det){
+  const cv=$('spec'); cv.style.height='200px'; fit(cv);
+  const g=cv.getContext('2d'), W=cv.width, H=cv.height, maxF=Math.min(S.maxF,sr/2);
+  g.clearRect(0,0,W,H);
+  const X=f=>f/maxF*W, Y=v=>H-(Math.max(-110,Math.min(-10,v))+110)/100*H;
+  // banda activa
+  g.fillStyle='rgba(126,224,129,.12)'; g.fillRect(X(S.lo),0,X(S.hi)-X(S.lo),H);
+  // rejilla
+  g.strokeStyle='#1d2a23'; g.fillStyle='#6f867a'; g.font=(11*(W/900>1?W/900:1))+'px system-ui'; g.lineWidth=1;
+  const step=maxF>9000?2000:1000;
+  for(let f=0;f<=maxF;f+=step){ g.beginPath(); g.moveTo(X(f),0); g.lineTo(X(f),H); g.stroke(); g.fillText(f/1000+'k',X(f)+3,H-4); }
+  const bins=S.fRaw.length, binHz=sr/2/bins;
+  const plot=(arr,col,fill)=>{
+    g.beginPath(); g.moveTo(0,H);
+    for(let i=0;i<bins;i++){ const f=i*binHz; if(f>maxF)break; g.lineTo(X(f),Y(arr[i])); }
+    g.lineTo(X(Math.min(maxF,bins*binHz)),H); g.closePath();
+    if(fill){ g.fillStyle=fill; g.fill(); } g.strokeStyle=col; g.lineWidth=1.2; g.stroke();
+  };
+  plot(S.fRaw,'#4b6a59','rgba(75,106,89,.25)');
+  plot(S.fL,'#7ee081','rgba(126,224,129,.25)');
+  if(det){ g.strokeStyle='#ffb454'; g.beginPath(); g.moveTo(X(peakHz),0); g.lineTo(X(peakHz),H); g.stroke(); }
+}
+let wfCtx=null, wfImg=null;
+function clearWf(){ const cv=$('wf'); const g=cv.getContext('2d'); g.fillStyle='#000'; g.fillRect(0,0,cv.width,cv.height); wfImg=null; }
+function heat(v){ // 0..1 -> rgb
+  v=Math.max(0,Math.min(1,v));
+  const st=[[0,[4,8,20]],[.25,[20,40,120]],[.5,[20,160,170]],[.75,[240,220,60]],[1,[255,80,40]]];
+  for(let i=1;i<st.length;i++) if(v<=st[i][0]){ const [a,ca]=st[i-1],[b,cb]=st[i],t=(v-a)/(b-a); return ca.map((c,k)=>c+(cb[k]-c)*t); }
+  return st[4][1];
+}
+function drawWf(sr){
+  const cv=$('wf'); const g=cv.getContext('2d'), W=cv.width, H=cv.height;
+  g.drawImage(cv,-1,0);
+  const arr=S.wfSrc==='raw'?S.fRaw:S.fL, bins=arr.length, maxF=Math.min(S.maxF,sr/2);
+  const col=g.createImageData(1,H), d=col.data;
+  for(let y=0;y<H;y++){
+    const f=(1-y/(H-1))*maxF, i=Math.min(bins-1,Math.round(f/(sr/2)*bins));
+    const [r,gg,b]=heat((arr[i]+105)/70);
+    d[y*4]=r; d[y*4+1]=gg; d[y*4+2]=b; d[y*4+3]=255;
+  }
+  g.putImageData(col,W-1,0);
+  const pct=f=>(100*(1-Math.min(1,f/maxF)))+'%';
+  $('wfLo').style.top=pct(S.lo); $('wfHi').style.top=pct(S.hi);
+}
+function drawRadar(h){
+  const cv=$('radar'); fit(cv);
+  const g=cv.getContext('2d'), W=cv.width, cx=W/2, cy=W/2, R=W/2-26*(W/420);
+  g.clearRect(0,0,W,W); const u=W/420;
+  g.strokeStyle='#26352d'; g.lineWidth=1;
+  [0.33,0.66,1].forEach(k=>{ g.beginPath(); g.arc(cx,cy,R*k,0,6.283); g.stroke(); });
+  g.fillStyle='#8fa59a'; g.font=(13*u)+'px system-ui'; g.textAlign='center'; g.textBaseline='middle';
+  [['N',0],['E',90],['S',180],['O',270]].forEach(([t,a])=>{ const r=a*Math.PI/180; g.fillText(t,cx+Math.sin(r)*(R+14*u),cy-Math.cos(r)*(R+14*u)); });
+  const vals=S.sectors.filter(v=>v!==null);
+  let bestI=-1;
+  if(vals.length){
+    const mx=Math.max(...vals), mn=Math.min(...vals), span=Math.max(12,mx-mn);
+    S.sectors.forEach((v,i)=>{
+      if(v===null) return;
+      const k=0.08+0.92*Math.max(0,(v-(mx-span)))/span;
+      const a0=(i/NSEC*360-90-360/NSEC/2+360/NSEC/2)*Math.PI/180, a1=a0+2*Math.PI/NSEC;
+      g.beginPath(); g.moveTo(cx,cy); g.arc(cx,cy,R*k,a0,a1); g.closePath();
+      g.fillStyle=v===mx?'rgba(255,180,84,.85)':'rgba(126,224,129,.45)'; g.fill();
+      if(v===mx) bestI=i;
+    });
+    // ¿sobresale lo suficiente?
+    const sorted=[...vals].sort((a,b)=>a-b), med=sorted[sorted.length>>1];
+    if(vals.length<4 || mx-med<3) bestI=-1;
+  }
+  // rumbo del dispositivo
+  if(h!==null){
+    const r=h*Math.PI/180;
+    g.strokeStyle='#e6f0ea'; g.lineWidth=2*u; g.beginPath(); g.moveTo(cx,cy); g.lineTo(cx+Math.sin(r)*R,cy-Math.cos(r)*R); g.stroke();
+    g.fillStyle='#e6f0ea'; g.beginPath(); g.arc(cx+Math.sin(r)*R,cy-Math.cos(r)*R,4*u,0,6.283); g.fill();
+  }
+  // aguja estéreo
+  if(S.stereo && S.angle && S.angle.age<1.5){
+    const r=(norm((h??0)+S.angle.deg))*Math.PI/180;
+    g.strokeStyle='#ff6bd6'; g.lineWidth=3*u; g.beginPath(); g.moveTo(cx,cy); g.lineTo(cx+Math.sin(r)*R*.9,cy-Math.cos(r)*R*.9); g.stroke();
+  }
+  // texto
+  let txt='–', sub='';
+  if(S.stereo && S.angle && S.angle.age<1.5){
+    const a=S.angle.deg; txt=Math.abs(a)<5?'Al frente':(a>0?'→ ':'← ')+Math.abs(a).toFixed(0)+'° '+(a>0?'derecha':'izquierda');
+    sub='Estéreo · confianza '+(S.angle.conf*100).toFixed(0)+'% · ambigüedad delante/detrás';
+  } else if(bestI>=0){
+    const mid=(bestI+0.5)/NSEC*360; txt=mid.toFixed(0)+'° ('+compass(mid)+')';
+    sub=h===null&&!S.stereo?'':'Sector más fuerte del barrido';
+  } else sub=vals.length?'Sin dirección clara todavía…':'';
+  $('dirOut').firstChild.nodeValue=txt; $('dirSub').textContent=sub;
+}
+const compass=a=>['N','NE','E','SE','S','SO','O','NO'][Math.round(norm(a)/45)%8];
+</script>
+</body>
+</html>
